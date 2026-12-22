@@ -2,85 +2,98 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>Car Ads - Marketplace</title>
+  <title>Car Ads - Dashboard (Public)</title>
   <style>
     body {
       font-family: Arial, sans-serif;
-      background: #0f2027;
+      background: linear-gradient(to right, #0f2027, #203a43, #2c5364);
       color: white;
+      text-align: center;
       margin: 0;
-      padding: 20px;
+      padding: 0;
     }
 
     header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding: 10px 20px;
-      background: rgba(0,0,0,0.4);
-      border-radius: 8px;
+      padding: 20px;
+      background-color: rgba(0,0,0,0.6);
     }
 
-    .nav-btn {
+    .container {
+      margin: 40px auto;
+      width: 80%;
+      max-width: 600px;
+      background: rgba(255,255,255,0.1);
+      padding: 20px;
+      border-radius: 10px;
+    }
+
+    input, button {
+      padding: 10px;
+      margin: 10px;
+      border-radius: 5px;
+      border: none;
+      display: block;
+      width: calc(100% - 24px);
+      box-sizing: border-box;
+    }
+
+    button {
       background-color: gold;
       color: black;
       font-weight: bold;
-      padding: 10px 20px;
-      border: none;
-      border-radius: 5px;
       cursor: pointer;
-      text-decoration: none;
+      width: auto;
+      display: inline-block;
     }
 
-    .grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-      gap: 20px;
-      margin-top: 30px;
+    button:hover {
+      background-color: orange;
     }
 
-    .card {
-      background: rgba(255,255,255,0.05);
-      border: 1px solid rgba(255,255,255,0.1);
-      border-radius: 10px;
-      overflow: hidden;
-      display: flex;
-      flex-direction: column;
-      box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+    button:disabled {
+      background-color: #555;
+      color: #aaa;
+      cursor: not-allowed;
     }
 
-    .card img {
-      width: 100%;
-      height: 200px;
-      object-fit: cover;
-      background: #203a43;
+    .nav-btn {
+      background-color: #2c5364;
+      color: white;
+      border: 1px solid gold;
     }
 
-    .card-content {
-      padding: 15px;
-      text-align: left;
-    }
-
-    .price {
-      color: gold;
-      font-size: 1.3rem;
-      font-weight: bold;
-      margin: 8px 0;
+    .info-text {
+      color: #ddffdd;
+      font-size: 12px;
+      display: block;
+      margin-top: -5px;
+      margin-bottom: 10px;
     }
   </style>
 </head>
 <body>
 
   <header>
-    <h2>Car Marketplace</h2>
-    <a href="sale2.html" class="nav-btn">Sell Cars</a>
+    <h2>Car Ads Management</h2>
+    <button class="nav-btn" onclick="window.location.href='ads.html'">Go to Marketplace (ads.html)</button>
   </header>
 
-  <div class="grid" id="adsGrid">Loading live listings...</div>
+  <div class="container">
+    <h3>Post a New Advertisement</h3>
+    <form id="adForm" onsubmit="event.preventDefault(); addAd();">
+      <input type="text" id="titleInput" placeholder="Car Title" required>
+      <input type="number" id="priceInput" placeholder="Price" required>
+      <input type="text" id="descInput" placeholder="Description" required>
+      <input type="file" id="imageUpload" accept="image/*" required>
+      <span class="info-text">* Images are auto-compressed for lightning-fast loading (Max 10MB raw)</span>
+      <button type="submit" id="submitBtn">Add Ad</button>
+    </form>
+  </div>
 
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
-    import { getFirestore, collection, onSnapshot, query, orderBy } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+    import { getFirestore, collection, addDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+    import { getStorage, ref, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-storage.js";
 
     const firebaseConfig = {
       apiKey: "AIzaSyCdyIRlXiVEib0zHBtFuhRppHgRgrrBO5E",
@@ -94,40 +107,108 @@
 
     const app = initializeApp(firebaseConfig);
     const db = getFirestore(app);
+    const storage = getStorage(app);
 
-    const adsGrid = document.getElementById("adsGrid");
+    // SPEED BOOST HELPER: Compress the image inside a hidden canvas before upload
+    function compressImage(file, maxWidth = 1200, quality = 0.7) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.readAsDataURL(file);
+        reader.onload = (event) => {
+          const img = new Image();
+          img.src = event.target.result;
+          img.onload = () => {
+            const canvas = document.createElement('canvas');
+            let width = img.width;
+            let height = img.height;
 
-    // Live listening query (orders items by newest post down to oldest)
-    const adsQuery = query(collection(db, "carAds"), orderBy("createdAt", "desc"));
+            // Maintain aspect ratio while resizing heavy photos
+            if (width > maxWidth) {
+              height = Math.round((height * maxWidth) / width);
+              width = maxWidth;
+            }
 
-    // Realtime update connection listener
-    onSnapshot(adsQuery, (snapshot) => {
-      if (snapshot.empty) {
-        adsGrid.innerHTML = "<p>No cars listed yet. Go to the dashboard to add one!</p>";
+            canvas.width = width;
+            canvas.height = height;
+
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, width, height);
+
+            // Convert canvas back to a lightweight blob
+            canvas.toBlob((blob) => {
+              if (blob) {
+                // Return a file object so it matches Firebase requirements
+                resolve(new File([blob], file.name.replace(/\.[^/.]+$/, "") + ".jpeg", { type: "image/jpeg" }));
+              } else {
+                reject(new Error("Canvas conversion failed"));
+              }
+            }, 'image/jpeg', quality);
+          };
+        };
+        reader.onerror = (error) => reject(error);
+      });
+    }
+
+    window.addAd = async function() {
+      const title = document.getElementById("titleInput").value.trim();
+      const price = document.getElementById("priceInput").value.trim();
+      const desc = document.getElementById("descInput").value.trim();
+      const fileInput = document.getElementById("imageUpload");
+      const file = fileInput.files[0];
+      const submitBtn = document.getElementById("submitBtn");
+      
+      if (!title || !price || !desc || !file) {
+        alert("Please complete all form fields.");
         return;
       }
 
-      adsGrid.innerHTML = ""; // Wipe loader text
+      // Allowed dynamic ceiling raised to 10MB because it gets compressed instantly anyway
+      if (file.size > 10 * 1024 * 1024) { 
+        alert("Image is too large! Please choose an image smaller than 10MB.");
+        return;
+      }
 
-      snapshot.forEach((doc) => {
-        const ad = doc.data();
+      try {
+        submitBtn.disabled = true;
+        submitBtn.innerText = "Optimizing Image...";
+
+        // Compress the image before pushing to Firebase
+        const optimizedFile = await compressImage(file, 1200, 0.7);
+
+        submitBtn.innerText = "Uploading Ad...";
+
+        const uniqueFileName = `${Date.now()}_${optimizedFile.name}`;
+        const storageRef = ref(storage, `car_images/${uniqueFileName}`);
+
+        // 1. Upload compressed image to storage bucket
+        const snapshot = await uploadBytes(storageRef, optimizedFile);
         
-        const cardHTML = `
-          <div class="card">
-            <img src="${ad.image}" alt="${ad.title}">
-            <div class="card-content">
-              <h3>${ad.title}</h3>
-              <p class="price">$${Number(ad.price).toLocaleString()}</p>
-              <p>${ad.description}</p>
-            </div>
-          </div>
-        `;
-        adsGrid.innerHTML += cardHTML;
-      });
-    }, (error) => {
-      console.error("Error loading real-time data: ", error);
-      adsGrid.innerHTML = "<p style='color: red;'>Failed to retrieve data. Check Firestore database indexing configuration rules.</p>";
-    });
+        // 2. Grab the live web URL link of that image
+        const downloadURL = await getDownloadURL(snapshot.ref);
+
+        // 3. Save everything to Firestore
+        const newAd = {
+          title: title,
+          price: Number(price),
+          description: desc,
+          image: downloadURL, 
+          user: "Anonymous User",
+          createdAt: serverTimestamp()
+        };
+        
+        await addDoc(collection(db, "carAds"), newAd);
+        
+        document.getElementById("adForm").reset();
+        alert("Ad posted successfully to the marketplace!");
+        
+      } catch (error) {
+        console.error("Upload failed: ", error);
+        alert("Upload failed. Make sure your Firebase Storage and Firestore Security Rules are set to public.");
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.innerText = "Add Ad";
+      }
+    };
   </script>
 </body>
 </html>
